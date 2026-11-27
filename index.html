@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>分子工坊 · 用原子搭分子</title>
+<style>
+  :root{
+    --bg:#070b16;
+    --panel:rgba(17,24,39,.82);
+    --line:rgba(148,163,184,.18);
+    --text:#e5e7eb;
+    --dim:#94a3b8;
+    --accent:#38bdf8;
+    --ok:#34d399;
+    --warn:#fbbf24;
+    --bad:#f87171;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);
+    font-family:"PingFang SC","Microsoft YaHei",system-ui,-apple-system,sans-serif;}
+  /* canvas 是替换元素：只写 inset:0 不会拉伸（width:auto 取固有尺寸），
+     高分屏下会按设备像素撑成视口的 2~3 倍，必须显式给宽高 */
+  #scene{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;}
+
+  /* 顶部信息条 */
+  #topbar{position:fixed;top:0;left:0;right:0;padding:10px 14px;display:flex;gap:10px;
+    align-items:center;flex-wrap:wrap;z-index:10;pointer-events:none;}
+  #topbar > *{pointer-events:auto;}
+  .brand{font-size:15px;font-weight:600;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
+  .brand .dot{width:9px;height:9px;border-radius:50%;background:var(--accent);box-shadow:0 0 12px var(--accent)}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;
+    backdrop-filter:blur(10px);}
+  #moleculeInfo{padding:6px 12px;font-size:13px;display:flex;align-items:center;gap:10px;
+    flex-wrap:wrap;min-width:0}
+  #moleculeInfo b{font-size:15px;white-space:nowrap}
+  .badge{font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid var(--line);
+    color:var(--dim);white-space:nowrap}
+  .badge.good{color:var(--ok);border-color:rgba(52,211,153,.4)}
+  .badge.warn{color:var(--warn);border-color:rgba(251,191,36,.4)}
+  #progressWrap{margin-left:auto;display:flex;align-items:center;gap:10px;font-size:12px;color:var(--dim)}
+  #progressBar{width:150px;height:6px;border-radius:999px;background:rgba(148,163,184,.2);overflow:hidden}
+  #progressFill{height:100%;width:0;background:linear-gradient(90deg,#38bdf8,#34d399);transition:width .25s}
+
+  /* 左侧分子列表 */
+  #levelPanel{position:fixed;left:12px;top:64px;width:186px;max-height:calc(100vh - 190px);
+    overflow-y:auto;padding:8px;z-index:10;}
+  #levelPanel::-webkit-scrollbar{width:6px}
+  #levelPanel::-webkit-scrollbar-thumb{background:rgba(148,163,184,.3);border-radius:3px}
+  /* 抽屉的头部和搜索框只在手机端出现 */
+  #levelHead,#levelSearch,#drawerMask,#btnLevels{display:none}
+  .lvl{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:7px 9px;
+    border-radius:8px;font-size:13px;cursor:pointer;color:var(--dim);transition:.15s}
+  .lvl:hover{background:rgba(56,189,248,.1);color:var(--text)}
+  .lvl.active{background:rgba(56,189,248,.16);color:#fff}
+  .lvl .meta{font-size:10px;opacity:.7}
+  .lvl .tag3d{font-size:9px;padding:1px 4px;border-radius:4px;background:rgba(52,211,153,.15);color:var(--ok)}
+  .lvl .tag2d{font-size:9px;padding:1px 4px;border-radius:4px;background:rgba(251,191,36,.15);color:var(--warn)}
+  .lvl .done{color:var(--ok);font-size:11px}
+  #levelPanel .lvlName{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  /* 底部原子盘 */
+  #palette{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);padding:10px 12px;
+    display:flex;gap:10px;align-items:center;z-index:10;max-width:calc(100vw - 24px);overflow-x:auto;}
+  .atomChip{width:56px;height:64px;border-radius:12px;border:1px solid var(--line);
+    background:rgba(148,163,184,.07);display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:2px;cursor:grab;user-select:none;transition:.15s;flex:0 0 auto}
+  .atomChip:hover{transform:translateY(-3px);border-color:rgba(56,189,248,.5)}
+  .atomChip.dragging{opacity:.35}
+  .atomChip.empty{opacity:.25;pointer-events:none}
+  .atomChip .sym{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;
+    justify-content:center;font-weight:700;font-size:14px;color:#0b1020}
+  .atomChip .cnt{font-size:10px;color:var(--dim)}
+
+  /* 右下操作 */
+  #controls{position:fixed;right:12px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:10}
+  button{font-family:inherit;font-size:12.5px;padding:8px 12px;border-radius:9px;cursor:pointer;
+    border:1px solid var(--line);background:var(--panel);color:var(--text);backdrop-filter:blur(10px);
+    transition:.15s}
+  button:hover{border-color:rgba(56,189,248,.5);color:#fff}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button.primary{background:linear-gradient(135deg,#0ea5e9,#22d3ee);color:#04121f;font-weight:600;border:none}
+
+  /* 搜索框 */
+  #searchWrap{display:flex;gap:6px;padding:6px;align-items:center}
+  #searchInput{width:130px;background:rgba(2,6,23,.6);border:1px solid var(--line);
+    border-radius:8px;color:var(--text);padding:6px 9px;font-size:12px;font-family:inherit;outline:none}
+  #searchInput:focus{border-color:rgba(56,189,248,.6)}
+  #searchWrap button{padding:6px 10px}
+
+  /* 提示条 */
+  #toast{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scale(.94);
+    background:rgba(15,23,42,.95);border:1px solid var(--line);border-radius:14px;
+    padding:16px 22px;font-size:13.5px;text-align:center;max-width:80vw;line-height:1.6;
+    opacity:0;pointer-events:none;transition:.2s;z-index:50}
+  #toast.show{opacity:1;transform:translate(-50%,-50%) scale(1)}
+  #toast .big{font-size:17px;font-weight:700;margin-bottom:6px;color:var(--ok)}
+
+  /* 完成卡片：靠右上，让出画面中心给分子 */
+  #winCard{position:fixed;right:20px;top:76px;width:min(340px,calc(100vw - 40px));
+    padding:20px;border-radius:18px;z-index:60;opacity:0;
+    transform:translateY(-8px) scale(.97);pointer-events:none;transition:.25s;
+    background:rgba(15,23,42,.97);border:1px solid rgba(52,211,153,.35);
+    box-shadow:0 20px 60px rgba(0,0,0,.6)}
+  #winCard.show{opacity:1;transform:translateY(0) scale(1);pointer-events:auto}
+  #winCard h2{margin:0 0 4px;font-size:20px;color:var(--ok)}
+  #winCard .formula{font-size:12.5px;color:var(--dim);margin-bottom:14px;font-family:ui-monospace,monospace}
+  #winCard .hint{font-size:12.5px;line-height:1.65;color:#cbd5e1;background:rgba(56,189,248,.08);
+    border-radius:10px;padding:11px 13px;margin-bottom:16px;text-align:left}
+  #winCard .row{display:flex;gap:8px;justify-content:flex-start}
+
+  /* 图例 */
+  #legend{position:fixed;left:12px;bottom:16px;font-size:11px;color:var(--dim);
+    display:flex;flex-direction:column;gap:4px;z-index:9;line-height:1.5}
+  #legend .li{display:flex;align-items:center;gap:6px}
+  #legend .sw{width:9px;height:9px;border-radius:50%}
+
+  /* 主界面 */
+  #menu{position:fixed;inset:0;z-index:100;display:none;align-items:center;justify-content:center;
+    padding:20px;background:rgba(7,11,22,.74);backdrop-filter:blur(9px)}
+  #menu.show{display:flex}
+  .menuCard{width:min(390px,100%);padding:30px 26px 24px;border-radius:20px;text-align:center;
+    background:rgba(15,23,42,.97);border:1px solid var(--line);
+    box-shadow:0 26px 80px rgba(0,0,0,.7)}
+  .menuTitle{font-size:27px;font-weight:700;letter-spacing:3px;margin-bottom:10px;
+    background:linear-gradient(135deg,#38bdf8,#34d399);
+    -webkit-background-clip:text;background-clip:text;color:transparent}
+  .menuSub{font-size:12.5px;color:var(--dim);line-height:1.8;margin-bottom:18px}
+  .menuProgress{font-size:11.5px;color:var(--ok);margin-bottom:16px;
+    padding:6px 10px;border-radius:8px;background:rgba(52,211,153,.08);
+    border:1px solid rgba(52,211,153,.22)}
+  .menuBtns{display:flex;flex-direction:column;gap:10px}
+  .menuBtns button{padding:12px 14px;font-size:14px;border-radius:11px}
+  .menuKeys{margin-top:20px;font-size:11px;color:var(--dim);line-height:2}
+  .menuKeys kbd{display:inline-block;min-width:17px;padding:1px 5px;margin:0 1px;border-radius:4px;
+    background:rgba(148,163,184,.14);border:1px solid var(--line);font-family:inherit;font-size:10.5px}
+
+  /* 设置面板：浮在右侧，不挡画面，方便边调边试手感 */
+  #settings{position:fixed;right:16px;top:76px;width:min(320px,calc(100vw - 32px));
+    padding:18px;z-index:101;display:none}
+  #settings.show{display:block}
+  #settings h3{margin:0 0 6px;font-size:15px;letter-spacing:.5px}
+  .setTip{font-size:11px;color:var(--dim);line-height:1.7;margin-bottom:16px}
+  .setRow{margin-bottom:16px}
+  .setRow .lab{display:flex;justify-content:space-between;align-items:baseline;
+    font-size:12.5px;color:var(--dim);margin-bottom:8px}
+  .setRow .lab b{color:var(--accent);font-size:13px;font-variant-numeric:tabular-nums}
+  #settings input[type=range]{width:100%;height:4px;margin:0;border-radius:2px;outline:none;
+    -webkit-appearance:none;appearance:none;background:rgba(148,163,184,.25);cursor:pointer}
+  #settings input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:17px;height:17px;
+    border-radius:50%;background:var(--accent);cursor:pointer;
+    box-shadow:0 0 10px rgba(56,189,248,.55)}
+  #settings input[type=range]::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;
+    background:var(--accent);cursor:pointer}
+  .setFoot{display:flex;gap:8px;justify-content:flex-end;margin-top:6px}
+
+  /* 触屏摇杆与缩放键：默认隐藏，检测到触摸设备才显示 */
+  #joy, #zoomPad{display:none}
+  body.touch #joy{display:block;position:fixed;left:16px;bottom:104px;width:96px;height:96px;
+    border-radius:50%;z-index:11;touch-action:none;
+    background:radial-gradient(circle at 50% 50%, rgba(56,189,248,.10), rgba(17,24,39,.55));
+    border:1px solid rgba(148,163,184,.28)}
+  body.touch #joyKnob{position:absolute;left:50%;top:50%;width:38px;height:38px;border-radius:50%;
+    transform:translate(-50%,-50%);background:rgba(56,189,248,.45);
+    border:1px solid rgba(148,163,184,.5);pointer-events:none}
+  body.touch #zoomPad{display:flex;flex-direction:column;gap:8px;position:fixed;right:12px;
+    bottom:186px;z-index:11}
+  body.touch .zbtn{width:46px;height:46px;border-radius:50%;font-size:16px;line-height:1;
+    display:flex;align-items:center;justify-content:center;touch-action:none}
+
+  @media (max-width:760px){
+    /* 手机端：分子列表变成从左侧滑出的抽屉 */
+    #levelPanel{left:0;top:0;bottom:0;width:min(82vw,300px);max-height:none;height:100%;
+      border-radius:0 16px 16px 0;padding:12px;z-index:95;
+      transform:translateX(-102%);transition:transform .25s ease}
+    #levelPanel.open{transform:none}
+    #levelHead{display:flex;align-items:center;justify-content:space-between;
+      font-size:14px;font-weight:600;margin-bottom:10px;color:var(--text)}
+    #levelHead button{padding:4px 9px;font-size:13px}
+    #levelSearch{display:flex;gap:6px;margin-bottom:10px}
+    #levelSearch input{flex:1;min-width:0;background:rgba(2,6,23,.6);border:1px solid var(--line);
+      border-radius:8px;color:var(--text);padding:8px 10px;font-size:13px;font-family:inherit;outline:none}
+    #levelSearch input:focus{border-color:rgba(56,189,248,.6)}
+    #levelSearch button{padding:8px 10px}
+    #drawerMask{position:fixed;inset:0;background:rgba(2,6,23,.55);z-index:94}
+    #drawerMask.show{display:block}
+    #btnLevels{display:inline-block}
+
+    /* 顶栏压到一行：去掉品牌文字和分子式，进度条收窄 */
+    #topbar{padding:8px 10px;gap:8px;flex-wrap:nowrap}
+    .brandText{display:none}
+    #moleculeInfo{padding:5px 9px;font-size:12px;gap:6px;flex-wrap:nowrap;min-width:0;
+      overflow:hidden}
+    #moleculeInfo b{font-size:13px;max-width:118px;overflow:hidden;text-overflow:ellipsis}
+    #molFormula,#molSource{display:none}
+    .badge{font-size:10px;padding:1px 6px}
+    #progressWrap{gap:7px;flex:0 0 auto}
+    #progressBar{width:56px}
+    .atomChip{width:48px;height:56px}
+    #legend{display:none}
+    #searchWrap{display:none}
+    /* 小屏放不下侧边卡片，改回居中 */
+    #winCard{left:50%;right:auto;top:50%;transform:translate(-50%,-50%) scale(.94)}
+    #winCard.show{transform:translate(-50%,-50%) scale(1)}
+    #settings{left:50%;right:auto;top:50%;transform:translate(-50%,-50%);
+      width:calc(100vw - 32px);max-width:340px}
+  }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<div id="topbar">
+  <div class="brand"><span class="dot"></span><span class="brandText">分子工坊</span></div>
+  <div class="card" id="moleculeInfo">
+    <b id="molName">—</b>
+    <span id="molFormula" class="badge"></span>
+    <span id="molSource" class="badge"></span>
+  </div>
+  <div id="progressWrap">
+    <span id="progressText">0 / 0</span>
+    <div id="progressBar"><div id="progressFill"></div></div>
+    <button id="btnLevels" title="选分子">分子</button>
+    <button id="btnMenu" title="菜单">☰</button>
+  </div>
+</div>
+
+<div id="drawerMask"></div>
+<aside id="levelPanel" class="card">
+  <div id="levelHead">
+    <span>分子</span>
+    <button id="btnLevelsClose" title="关闭">✕</button>
+  </div>
+  <div id="levelSearch">
+    <input id="drawerSearch" placeholder="英文名 / CAS" autocomplete="off">
+    <button id="drawerSearchBtn">查询</button>
+  </div>
+  <div id="levelList"></div>
+</aside>
+
+<div id="palette" class="card"></div>
+
+<div id="controls">
+  <div class="card" id="searchWrap">
+    <input id="searchInput" placeholder="搜分子（英文名/CAS）" autocomplete="off">
+    <button id="searchBtn">查询</button>
+  </div>
+  <button id="btnHint">提示一个原子</button>
+  <button id="btnReset">重来</button>
+  <button id="btnRecenter">重置视角</button>
+  <button id="btnMode">切换查看模式</button>
+</div>
+
+<div id="legend"></div>
+
+<!-- 触屏操作：左下摇杆平移，右下上下键缩放 -->
+<div id="joy" class="card"><div id="joyKnob"></div></div>
+<div id="zoomPad">
+  <button class="zbtn" id="zoomIn" title="放大">▲</button>
+  <button class="zbtn" id="zoomOut" title="缩小">▼</button>
+</div>
+
+<div id="toast"></div>
+
+<!-- 主界面 -->
+<div id="menu">
+  <div class="menuCard">
+    <div class="menuTitle">分子工坊</div>
+    <div class="menuSub">
+      把原子当积木，搭出真实的分子结构<br>
+      原子位置来自 PubChem 的真实 3D 数据
+    </div>
+    <div class="menuProgress" id="menuProgress"></div>
+    <div class="menuBtns">
+      <button class="primary" id="btnStart">开始游戏</button>
+      <button id="btnMenuSettings">设置</button>
+    </div>
+    <div class="menuKeys">
+      拖拽原子到空位即可成键<br>
+      <kbd>Q</kbd>/<kbd>E</kbd> 缩放 · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 平移 · 拖动画面旋转
+    </div>
+  </div>
+</div>
+
+<!-- 设置：浮在右侧，不遮挡画面，可以边拖边试手感 -->
+<div id="settings" class="card">
+  <h3>设置</h3>
+  <div class="setTip">拖动画面试手感，数值越大反应越灵敏。</div>
+  <div class="setRow">
+    <div class="lab"><span>视角旋转灵敏度</span><b id="rotVal">1.0×</b></div>
+    <input type="range" id="rotRange" min="0.2" max="3" step="0.1" value="1">
+  </div>
+  <div class="setRow">
+    <div class="lab"><span>缩放灵敏度</span><b id="zoomVal">1.0×</b></div>
+    <input type="range" id="zoomRange" min="0.2" max="3" step="0.1" value="1">
+  </div>
+  <div class="setRow">
+    <div class="lab"><span>平移灵敏度</span><b id="panVal">1.0×</b></div>
+    <input type="range" id="panRange" min="0.2" max="3" step="0.1" value="1">
+  </div>
+  <div class="setFoot">
+    <button id="btnSettingsReset">恢复默认</button>
+    <button class="primary" id="btnSettingsClose">完成</button>
+  </div>
+</div>
+
+<div id="winCard">
+  <h2>拼装完成</h2>
+  <div class="formula" id="winFormula"></div>
+  <div class="hint" id="winHint"></div>
+  <div class="row">
+    <button class="primary" id="btnNext">下一个分子</button>
+    <button id="btnReplay">再拼一次</button>
+  </div>
+</div>
+
+<script src="./vendor/three.min.js"></script>
+<script src="./data/molecules.js?v=6"></script>
+<script src="./game.js?v=6"></script>
+</body>
+</html>
